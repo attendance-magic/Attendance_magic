@@ -31,6 +31,14 @@ Without the AWS keys, the app keeps working the old way (face check on the phone
            "rekognition:DeleteFaces"
          ],
          "Resource": "arn:aws:rekognition:ap-south-1:*:collection/attendance-magic-students"
+       },
+       {
+         "Effect": "Allow",
+         "Action": [
+           "rekognition:DetectFaces",
+           "rekognition:CompareFaces"
+         ],
+         "Resource": "*"
        }
      ]
    }
@@ -83,6 +91,13 @@ again.
 
 - **Registration:** the photo must contain exactly one clear face. The same
   face cannot be registered under a second roll number.
+- **Live check:** the phone asks for 3 random moves (one head turn, blink,
+  smile) and takes two photos automatically: looking straight and turned. The
+  server measures the head angle in both (`DetectFaces`, at least
+  `MIN_TURN_DEGREES`, default 20°) and checks both show the same person
+  (`CompareFaces`). A flat photo or a phone screen being tilted doesn't change
+  the angle enough. It is not as strong as AWS Face Liveness: a video of the
+  student turning their head can still pass.
 - **Attendance:** the server re-checks the location (same radius and accuracy
   rules) and then finds the student by face. The roll number and name come from
   the registered student, not from the phone.
@@ -92,6 +107,7 @@ again.
 ## Cost
 
 Rekognition charges per image analysed. Registration uses 2 calls per student
-(check for duplicates + add), attendance uses 1 call per student per session.
+(check for duplicates + add). Attendance uses 4 calls per student per session
+(2 × angle check, same-person check, find student).
 Check the current prices for your region on the AWS Rekognition pricing page
 and keep the budget alert from step 1.

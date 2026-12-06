@@ -390,8 +390,8 @@ if (loading) {
         );
 
     }
-const submitWithServerFace = async (imgSrc) => {
-    setFaceImage(imgSrc);
+const submitWithServerFace = async ({ frontImage, turnImage }) => {
+    setFaceImage(frontImage);
     setServerCheck({ status: "checking" });
 
     const position = lastPositionRef.current;
@@ -400,7 +400,8 @@ const submitWithServerFace = async (imgSrc) => {
         const response = await API.post("mark-attendance/", {
             session_id: id,
             device_id: deviceId,
-            face_image: imgSrc,
+            face_image: frontImage,
+            pose_image: turnImage,
             latitude: position?.latitude,
             longitude: position?.longitude,
             accuracy: position?.accuracy,
@@ -761,7 +762,7 @@ if (attendanceDone) {
                                 <hr className="my-8" />
                                 <div className="mb-6">
                                     {!faceImage ? (
-                                        <FacialChallenge onChallengeSuccess={async (imgSrc) => {
+                                        <FacialChallenge onChallengeSuccess={async ({ frontImage: imgSrc }) => {
                                             setIsMatching(true);
                                             setFaceImage(imgSrc);
 

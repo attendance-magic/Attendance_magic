@@ -461,8 +461,32 @@ def _mark_attendance_with_server_face_match(request):
     if problem:
         return Response({"message": problem, "code": "location"}, status=400)
 
+    pose_image = request.data.get("pose_image")
+    if not pose_image:
+        return Response(
+            {"message": "Live check photos are missing. Please refresh the page and try again.", "code": "liveness"},
+            status=400,
+        )
+
     try:
         image_bytes = face_service.image_bytes_from_data_url(face_image)
+        pose_bytes = face_service.image_bytes_from_data_url(pose_image)
+    except face_service.FaceError as error:
+        return Response({"message": str(error), "code": "face"}, status=400)
+
+    # Live check: real head turn between the two photos, same person in both
+    try:
+        face_service.check_liveness(image_bytes, pose_bytes)
+    except face_service.FaceError as error:
+        return Response({"message": str(error), "code": "liveness"}, status=400)
+    except Exception as error:
+        print("Face service error:", repr(error))
+        return Response(
+            {"message": "Face check is temporarily unavailable. Please try again in a minute."},
+            status=503,
+        )
+
+    try:
         match = face_service.search_face(image_bytes)
     except face_service.FaceError as error:
         return Response({"message": str(error), "code": "face"}, status=400)

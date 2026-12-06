@@ -1,4 +1,5 @@
 import base64
+import itertools
 import io
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
@@ -64,6 +65,7 @@ class ServerFaceMatchTests(TestCase):
             "session_id": self.session.id,
             "device_id": "device-1",
             "face_image": photo_data_url(),
+            "pose_image": photo_data_url(),
             "latitude": FACULTY_LAT + 0.0001,  # about 11 m away
             "longitude": FACULTY_LON,
             "accuracy": 20,
@@ -71,7 +73,21 @@ class ServerFaceMatchTests(TestCase):
         payload.update(overrides)
         return self.api.post("/api/mark-attendance/", payload, format="json")
 
+    def live(self, front_yaw=2.0, turn_yaw=35.0, same_person=98.0, faces=1):
+        """Fake AWS answers for the two live-check photos."""
+        def detail(yaw):
+            return {"Pose": {"Yaw": yaw, "Pitch": 0.0, "Roll": 0.0}}
+        # front photo, turn photo, front photo, turn photo, ... (for repeated attempts)
+        self.rekognition.detect_faces.side_effect = itertools.cycle([
+            {"FaceDetails": [detail(front_yaw)] * faces},
+            {"FaceDetails": [detail(turn_yaw)] * faces},
+        ])
+        self.rekognition.compare_faces.return_value = {
+            "FaceMatches": [{"Similarity": same_person}] if same_person else []
+        }
+
     def matches(self, face_id, similarity=99.0):
+        self.live()
         self.rekognition.search_faces_by_image.return_value = {
             "FaceMatches": [{"Similarity": similarity, "Face": {"FaceId": face_id}}]
         }
@@ -91,6 +107,7 @@ class ServerFaceMatchTests(TestCase):
         self.assertEqual((record.roll_number, record.name), ("23K91A6740", "Vinay"))
 
     def test_unknown_face_is_rejected(self):
+        self.live()
         self.rekognition.search_faces_by_image.return_value = {"FaceMatches": []}
         response = self.mark()
         self.assertEqual(response.status_code, 400)
@@ -98,10 +115,10 @@ class ServerFaceMatchTests(TestCase):
         self.assertFalse(AttendanceRecord.objects.exists())
 
     def test_photo_without_face_is_rejected(self):
-        self.rekognition.search_faces_by_image.side_effect = client_error("InvalidParameterException")
+        self.rekognition.detect_faces.side_effect = client_error("InvalidParameterException")
         response = self.mark()
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["code"], "face")
+        self.assertIn("No clear face", response.json()["message"])
 
     def test_outside_radius_is_rejected_before_calling_aws(self):
         response = self.mark(latitude=FACULTY_LAT + 0.01)  # about 1.1 km away
@@ -129,8 +146,42 @@ class ServerFaceMatchTests(TestCase):
         self.assertEqual(second.status_code, 400)
         self.assertIn("device", second.json()["message"])
 
+    def test_shaken_photo_without_real_turn_is_rejected(self):
+        self.matches("face-vinay")
+        self.live(front_yaw=1.0, turn_yaw=6.0)  # a flat photo barely changes angle
+        response = self.mark()
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "liveness")
+        self.rekognition.search_faces_by_image.assert_not_called()
+        self.assertFalse(AttendanceRecord.objects.exists())
+
+    def test_different_person_in_turn_photo_is_rejected(self):
+        self.matches("face-vinay")
+        self.live(same_person=40.0)
+        response = self.mark()
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "liveness")
+
+    def test_two_faces_in_live_photo_is_rejected(self):
+        self.matches("face-vinay")
+        self.live(faces=2)
+        response = self.mark()
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Only your face", response.json()["message"])
+
+    def test_missing_turn_photo_is_rejected(self):
+        self.matches("face-vinay")
+        response = self.mark(pose_image=None)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "liveness")
+
+    def test_turn_to_either_side_is_accepted(self):
+        self.matches("face-vinay")
+        self.live(front_yaw=-3.0, turn_yaw=-30.0)
+        self.assertEqual(self.mark().status_code, 200)
+
     def test_aws_outage_returns_503(self):
-        self.rekognition.search_faces_by_image.side_effect = client_error("ThrottlingException")
+        self.rekognition.detect_faces.side_effect = client_error("ThrottlingException")
         response = self.mark()
         self.assertEqual(response.status_code, 503)
 
