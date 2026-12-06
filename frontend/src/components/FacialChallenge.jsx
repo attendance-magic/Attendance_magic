@@ -10,19 +10,37 @@ const FACE_MESH_DIR = `${MEDIAPIPE_BASE}/face_mesh@0.4.1633559619`;
 // ---- Tuning ----
 const TOTAL_TIME_MS = 20000;     // whole check must finish within this
 const CALIBRATION_FRAMES = 12;   // frames of a steady, straight face before starting
-const HOLD_FRAMES = 4;           // the turn must be held this many frames in a row
+const HOLD_FRAMES = 4;           // a move must be held this many frames in a row
 const MIN_FACE_WIDTH = 0.28;     // face must fill at least this part of the frame width
 const TURN_RATIO = 2.0;          // about 25 degrees, so the server's 20-degree check passes
-const ALMOST_RATIO = 1.3;        // started turning: tell the student to turn more
+const TILT_RATIO = 1.35;         // looking up/down, relative to the student's straight face
+const SMILE_GAIN = 1.15;         // mouth must get 15% wider than normal
+const BLINK_CLOSED = 0.55;       // eyes at 55% of normal openness = closed
+const BLINK_OPEN = 0.85;         // back above 85% = open again
+const ALMOST = 0.4;              // part of the way there: tell the student to do a bit more
 
 const CHALLENGE_TEXT = {
     TURN_LEFT: "Turn your head LEFT",
     TURN_RIGHT: "Turn your head RIGHT",
+    LOOK_UP: "Look UP",
+    LOOK_DOWN: "Look DOWN",
+    SMILE: "SMILE widely",
+    BLINK: "BLINK your eyes",
 };
 
-// One move only: turn the head to a random side. The server measures the real
-// head angle in the two photos, which a flat photo or screen can't fake.
-const makeChallenges = () => [Math.random() < 0.5 ? "TURN_LEFT" : "TURN_RIGHT"];
+const pick = (items) => items[Math.floor(Math.random() * items.length)];
+
+// One random move out of four: turn left/right, look up/down, smile or blink.
+// The server checks the move in the photos with AWS, which a flat photo or a
+// screen can't fake.
+const makeChallenges = () => [
+    pick([
+        pick(["TURN_LEFT", "TURN_RIGHT"]),
+        pick(["LOOK_UP", "LOOK_DOWN"]),
+        "SMILE",
+        "BLINK",
+    ]),
+];
 
 const median = (values) => {
     const s = [...values].sort((a, b) => a - b);
@@ -36,17 +54,30 @@ function measure(landmarks) {
     const leftCheek = landmarks[234];
     const rightCheek = landmarks[454];
 
+    const forehead = landmarks[10];
+    const chin = landmarks[152];
+
     const faceWidth = dist(leftCheek, rightCheek);
     const yaw = (nose.x - leftCheek.x) / Math.max(rightCheek.x - nose.x, 1e-6);
+    // Smaller when looking up, bigger when looking down
+    const pitch = (nose.y - forehead.y) / Math.max(chin.y - nose.y, 1e-6);
 
-    return { faceWidth, yaw };
+    const ear = (p1, p2, p3, p4, p5, p6) =>
+        (dist(landmarks[p2], landmarks[p6]) + dist(landmarks[p3], landmarks[p5])) /
+        (2 * Math.max(dist(landmarks[p1], landmarks[p4]), 1e-6));
+    const eyes =
+        (ear(33, 160, 158, 133, 153, 144) + ear(362, 385, 387, 263, 373, 380)) / 2;
+
+    const mouth = dist(landmarks[61], landmarks[291]) / Math.max(faceWidth, 1e-6);
+
+    return { faceWidth, yaw, pitch, eyes, mouth };
 }
 
 /**
- * Live check: the student turns their head to a random side. Photos are captured automatically:
+ * Live check: the student does one random move. Photos are captured automatically:
  * - frontImage: straight face, at the start
- * - turnImage: during the head-turn move
- * onChallengeSuccess({ frontImage, turnImage, turn }) is called when the turn is done.
+ * - actionImage: while doing the move (eyes closed for a blink)
+ * onChallengeSuccess({ frontImage, actionImage, challenge }) is called when the move is done.
  */
 export default function FacialChallenge({ onChallengeSuccess }) {
     const videoRef = useRef(null);
@@ -70,8 +101,9 @@ export default function FacialChallenge({ onChallengeSuccess }) {
             calib: [],
             base: null,
             hold: 0,
+            blinkClosed: false,
             frontImage: null,
-            turnImage: null,
+            actionImage: null,
             finished: false,
         };
         setSteps(challenges);
@@ -123,7 +155,7 @@ export default function FacialChallenge({ onChallengeSuccess }) {
 
         if (run.startedAt === null) run.startedAt = Date.now();
         if (Date.now() - run.startedAt > TOTAL_TIME_MS) {
-            fail("Time is up. Tap Try Again and turn your head when asked.");
+            fail("Time is up. Tap Try Again and do the move when asked.");
             return;
         }
 
@@ -146,7 +178,12 @@ export default function FacialChallenge({ onChallengeSuccess }) {
                 return;
             }
 
-            run.base = { yaw: median(yaws) };
+            run.base = {
+                yaw: median(yaws),
+                pitch: median(run.calib.map((c) => c.pitch)),
+                eyes: median(run.calib.map((c) => c.eyes)),
+                mouth: median(run.calib.map((c) => c.mouth)),
+            };
             run.frontImage = capture();
             run.index = 0;
             setPhase("CHALLENGE");
@@ -155,21 +192,49 @@ export default function FacialChallenge({ onChallengeSuccess }) {
             return;
         }
 
-        // ---- Head turn ----
+        // ---- The move ----
         const challenge = run.challenges[run.index];
-        const yawRel = m.yaw / run.base.yaw;
-        const toward = challenge === "TURN_LEFT" ? yawRel : 1 / yawRel; // > 1 = turning the right way
+        const base = run.base;
+        const yawRel = m.yaw / base.yaw;
+        const pitchRel = m.pitch / base.pitch;
+        const facingCamera = yawRel > 1 / 1.3 && yawRel < 1.3;
 
-        if (toward >= TURN_RATIO) {
-            run.hold += 1;
-            setStatus("Hold it...");
-        } else {
-            run.hold = 0;
-            setStatus(toward >= ALMOST_RATIO ? "Turn a little more..." : CHALLENGE_TEXT[challenge]);
+        // progress: 0 = not started, 1 = done enough
+        let progress = 0;
+        if (challenge === "TURN_LEFT" || challenge === "TURN_RIGHT") {
+            const toward = challenge === "TURN_LEFT" ? yawRel : 1 / yawRel;
+            progress = (toward - 1) / (TURN_RATIO - 1);
+        } else if (challenge === "LOOK_UP" || challenge === "LOOK_DOWN") {
+            const toward = challenge === "LOOK_DOWN" ? pitchRel : 1 / pitchRel;
+            progress = facingCamera ? (toward - 1) / (TILT_RATIO - 1) : 0;
+        } else if (challenge === "SMILE") {
+            progress = facingCamera ? (m.mouth / base.mouth - 1) / (SMILE_GAIN - 1) : 0;
+        } else if (challenge === "BLINK") {
+            // Eyes must close (photo taken then) and open again
+            if (!run.blinkClosed) {
+                if (facingCamera && m.eyes < base.eyes * BLINK_CLOSED) {
+                    run.blinkClosed = true;
+                    run.actionImage = capture();
+                }
+                return;
+            }
+            if (m.eyes < base.eyes * BLINK_OPEN) return;
+            progress = 1;
+            run.hold = HOLD_FRAMES;
         }
-        if (run.hold < HOLD_FRAMES) return;
 
-        run.turnImage = capture();
+        if (challenge !== "BLINK") {
+            if (progress >= 1) {
+                run.hold += 1;
+                setStatus("Hold it...");
+            } else {
+                run.hold = 0;
+                setStatus(progress >= ALMOST ? "A little more..." : CHALLENGE_TEXT[challenge]);
+            }
+            if (run.hold < HOLD_FRAMES) return;
+            run.actionImage = capture();
+        }
+
         run.finished = true;
         setPhase("DONE");
         setStepIndex(1);
@@ -178,8 +243,8 @@ export default function FacialChallenge({ onChallengeSuccess }) {
         setTimeout(() => {
             onChallengeSuccess({
                 frontImage: run.frontImage,
-                turnImage: run.turnImage,
-                turn: challenge,
+                actionImage: run.actionImage,
+                challenge,
             });
         }, 600);
     };
@@ -301,7 +366,7 @@ export default function FacialChallenge({ onChallengeSuccess }) {
                                         : "bg-gray-100 text-gray-500"
                             }`}
                         >
-                            {CHALLENGE_TEXT[step].replace("your ", "")}
+                            {CHALLENGE_TEXT[step].replace("your ", "").replace(" widely", "")}
                         </span>
                     ))}
                 </div>
@@ -343,7 +408,7 @@ export default function FacialChallenge({ onChallengeSuccess }) {
                 <p className="text-gray-500 mt-4 text-sm text-center">
                     {phase === "DONE"
                         ? "Completing verification..."
-                        : "Look straight first, then turn your head. Photos are taken automatically."}
+                        : "Look straight first, then do the move shown. Photos are taken automatically."}
                 </p>
             )}
         </div>

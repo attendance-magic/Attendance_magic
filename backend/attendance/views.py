@@ -474,9 +474,9 @@ def _mark_attendance_with_server_face_match(request):
     except face_service.FaceError as error:
         return Response({"message": str(error), "code": "face"}, status=400)
 
-    # Live check: real head turn between the two photos, same person in both
+    # Live check: the asked move really happened between the two photos, same person in both
     try:
-        face_service.check_liveness(image_bytes, pose_bytes)
+        face_service.check_liveness(image_bytes, pose_bytes, request.data.get("challenge"))
     except face_service.FaceError as error:
         return Response({"message": str(error), "code": "liveness"}, status=400)
     except Exception as error:

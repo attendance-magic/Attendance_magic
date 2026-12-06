@@ -73,14 +73,20 @@ class ServerFaceMatchTests(TestCase):
         payload.update(overrides)
         return self.api.post("/api/mark-attendance/", payload, format="json")
 
-    def live(self, front_yaw=2.0, turn_yaw=35.0, same_person=98.0, faces=1):
+    def live(self, front_yaw=2.0, turn_yaw=35.0, same_person=98.0, faces=1,
+             front_pitch=0.0, action_pitch=0.0, front_smile=False, action_smile=False,
+             front_eyes_open=True, action_eyes_open=True):
         """Fake AWS answers for the two live-check photos."""
-        def detail(yaw):
-            return {"Pose": {"Yaw": yaw, "Pitch": 0.0, "Roll": 0.0}}
-        # front photo, turn photo, front photo, turn photo, ... (for repeated attempts)
+        def detail(yaw, pitch, smile, eyes_open):
+            return {
+                "Pose": {"Yaw": yaw, "Pitch": pitch, "Roll": 0.0},
+                "Smile": {"Value": smile, "Confidence": 95.0},
+                "EyesOpen": {"Value": eyes_open, "Confidence": 95.0},
+            }
+        # front photo, action photo, front photo, action photo, ... (for repeated attempts)
         self.rekognition.detect_faces.side_effect = itertools.cycle([
-            {"FaceDetails": [detail(front_yaw)] * faces},
-            {"FaceDetails": [detail(turn_yaw)] * faces},
+            {"FaceDetails": [detail(front_yaw, front_pitch, front_smile, front_eyes_open)] * faces},
+            {"FaceDetails": [detail(turn_yaw, action_pitch, action_smile, action_eyes_open)] * faces},
         ])
         self.rekognition.compare_faces.return_value = {
             "FaceMatches": [{"Similarity": same_person}] if same_person else []
@@ -179,6 +185,48 @@ class ServerFaceMatchTests(TestCase):
         self.matches("face-vinay")
         self.live(front_yaw=-3.0, turn_yaw=-30.0)
         self.assertEqual(self.mark().status_code, 200)
+
+    def test_look_up_or_down_with_real_tilt_is_accepted(self):
+        self.matches("face-vinay")
+        self.live(turn_yaw=2.0, front_pitch=1.0, action_pitch=-18.0)
+        self.assertEqual(self.mark(challenge="LOOK_DOWN").status_code, 200)
+
+    def test_look_up_without_real_tilt_is_rejected(self):
+        self.matches("face-vinay")
+        self.live(turn_yaw=2.0, front_pitch=1.0, action_pitch=4.0)
+        response = self.mark(challenge="LOOK_UP")
+        self.assertEqual(response.json()["code"], "liveness")
+        self.assertFalse(AttendanceRecord.objects.exists())
+
+    def test_smile_is_accepted(self):
+        self.matches("face-vinay")
+        self.live(turn_yaw=2.0, action_smile=True)
+        self.assertEqual(self.mark(challenge="SMILE").status_code, 200)
+
+    def test_smile_on_both_photos_is_rejected(self):
+        # A smiling photo held up for both pictures
+        self.matches("face-vinay")
+        self.live(turn_yaw=2.0, front_smile=True, action_smile=True)
+        self.assertEqual(self.mark(challenge="SMILE").json()["code"], "liveness")
+
+    def test_no_smile_is_rejected(self):
+        self.matches("face-vinay")
+        self.live(turn_yaw=2.0)
+        self.assertEqual(self.mark(challenge="SMILE").json()["code"], "liveness")
+
+    def test_blink_is_accepted(self):
+        self.matches("face-vinay")
+        self.live(turn_yaw=2.0, action_eyes_open=False)
+        self.assertEqual(self.mark(challenge="BLINK").status_code, 200)
+
+    def test_photo_that_never_blinks_is_rejected(self):
+        self.matches("face-vinay")
+        self.live(turn_yaw=2.0)
+        self.assertEqual(self.mark(challenge="BLINK").json()["code"], "liveness")
+
+    def test_unknown_challenge_is_rejected(self):
+        self.matches("face-vinay")
+        self.assertEqual(self.mark(challenge="WAVE").json()["code"], "liveness")
 
     def test_aws_outage_returns_503(self):
         self.rekognition.detect_faces.side_effect = client_error("ThrottlingException")

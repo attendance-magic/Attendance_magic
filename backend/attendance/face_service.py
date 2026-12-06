@@ -191,11 +191,11 @@ def index_face(image_bytes, roll_number):
     return records[0]["Face"]["FaceId"]
 
 
-def face_yaw(image_bytes):
-    """Head angle left/right in degrees (0 = looking straight) of the only face in
+def face_details(image_bytes):
+    """Rekognition's details (head angle, smile, eyes open...) of the only face in
     the photo. Raises FaceError if there is no face or more than one."""
     try:
-        result = _client().detect_faces(Image={"Bytes": image_bytes}, Attributes=["DEFAULT"])
+        result = _client().detect_faces(Image={"Bytes": image_bytes}, Attributes=["ALL"])
     except Exception as error:
         if _error_code(error) == "InvalidParameterException":
             raise FaceError("No clear face found. Face the camera in good light and try again.")
@@ -206,8 +206,7 @@ def face_yaw(image_bytes):
         raise FaceError("No clear face found. Face the camera in good light and try again.")
     if len(faces) > 1:
         raise FaceError("Only your face should be in view. Please try again.")
-
-    return float(faces[0]["Pose"]["Yaw"])
+    return faces[0]
 
 
 def same_person_similarity(source_bytes, target_bytes):
@@ -232,26 +231,72 @@ def min_turn_degrees():
     return float(_setting("MIN_TURN_DEGREES", 20))
 
 
-def check_liveness(front_bytes, turn_bytes):
-    """Server-side part of the live check, using the two photos taken during the
-    challenge. A real head turn changes the measured angle; a flat photo or a
-    phone screen being tilted or shaken stays at roughly the same angle.
-    Raises FaceError with a message for the student if the check fails."""
-    front_yaw = face_yaw(front_bytes)
-    turn_yaw = face_yaw(turn_bytes)
+def min_tilt_degrees():
+    return float(_setting("MIN_TILT_DEGREES", 10))
 
-    if abs(front_yaw) > 25:
+
+CHALLENGES = {"TURN_LEFT", "TURN_RIGHT", "LOOK_UP", "LOOK_DOWN", "SMILE", "BLINK"}
+
+
+def _attribute(face, name):
+    """(value, confidence) of a yes/no attribute like Smile or EyesOpen."""
+    item = face.get(name) or {}
+    return bool(item.get("Value")), float(item.get("Confidence") or 0)
+
+
+def _is_yes(face, name, confidence=70):
+    value, conf = _attribute(face, name)
+    return value and conf >= confidence
+
+
+def _is_no(face, name, confidence=70):
+    value, conf = _attribute(face, name)
+    return (not value) and conf >= confidence
+
+
+def check_liveness(front_bytes, action_bytes, challenge=None):
+    """Server-side part of the live check. The phone sends a photo looking straight
+    and a photo taken while doing the asked move. AWS measures both photos, so the
+    move must really be visible: a flat photo or a phone screen being tilted or
+    shaken doesn't change the head angle, smile or eyes.
+    Raises FaceError with a message for the student if the check fails."""
+    challenge = (challenge or "TURN_LEFT").upper()
+    if challenge not in CHALLENGES:
+        raise FaceError("Live check failed. Please refresh the page and try again.")
+
+    front = face_details(front_bytes)
+    action = face_details(action_bytes)
+    front_pose, action_pose = front["Pose"], action["Pose"]
+
+    if abs(float(front_pose["Yaw"])) > 25:
         raise FaceError("Look straight at the camera at the start. Please try again.")
 
-    if abs(turn_yaw - front_yaw) < min_turn_degrees():
-        raise FaceError(
-            "Live check failed: please turn your real head clearly when asked. Photos or screens are not accepted."
-        )
+    retry = " Photos or screens are not accepted."
 
-    if same_person_similarity(front_bytes, turn_bytes) < match_threshold():
+    if challenge in ("TURN_LEFT", "TURN_RIGHT"):
+        if abs(float(action_pose["Yaw"]) - float(front_pose["Yaw"])) < min_turn_degrees():
+            raise FaceError("Live check failed: please turn your real head clearly when asked." + retry)
+
+    elif challenge in ("LOOK_UP", "LOOK_DOWN"):
+        if abs(float(action_pose["Pitch"]) - float(front_pose["Pitch"])) < min_tilt_degrees():
+            raise FaceError("Live check failed: please move your real head up or down clearly when asked." + retry)
+
+    elif challenge == "SMILE":
+        if _is_yes(front, "Smile", 80):
+            raise FaceError("Keep a normal face at the start, then smile when asked. Please try again.")
+        if not _is_yes(action, "Smile"):
+            raise FaceError("Live check failed: please smile clearly when asked." + retry)
+
+    elif challenge == "BLINK":
+        if not _is_yes(front, "EyesOpen", 60):
+            raise FaceError("Keep your eyes open at the start, then blink when asked. Please try again.")
+        if not _is_no(action, "EyesOpen", 60):
+            raise FaceError("Live check failed: please blink clearly when asked." + retry)
+
+    if same_person_similarity(front_bytes, action_bytes) < match_threshold():
         raise FaceError("Live check failed: the photos don't show the same person. Please try again.")
 
-    return {"front_yaw": round(front_yaw, 1), "turn_yaw": round(turn_yaw, 1)}
+    return {"challenge": challenge}
 
 
 def delete_faces(face_ids):

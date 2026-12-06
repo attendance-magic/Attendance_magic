@@ -91,13 +91,15 @@ again.
 
 - **Registration:** the photo must contain exactly one clear face. The same
   face cannot be registered under a second roll number.
-- **Live check:** the phone asks for one move, turning the head to a random
-  side, and takes two photos automatically: looking straight and turned. The
-  server measures the head angle in both (`DetectFaces`, at least
-  `MIN_TURN_DEGREES`, default 20°) and checks both show the same person
-  (`CompareFaces`). A flat photo or a phone screen being tilted doesn't change
-  the angle enough. It is not as strong as AWS Face Liveness: a video of the
-  student turning their head can still pass.
+- **Live check:** the phone asks for one random move out of four: turn the
+  head left/right, look up/down, smile, or blink. It takes two photos
+  automatically: looking straight, and while doing the move. The server checks
+  the move in the photos with `DetectFaces` (head turn at least
+  `MIN_TURN_DEGREES`, default 20°; up/down at least `MIN_TILT_DEGREES`, default
+  10°; smile only in the second photo; eyes closed only in the second photo) and
+  that both show the same person (`CompareFaces`). A flat photo or a phone
+  screen being tilted or shaken doesn't pass. It is not as strong as AWS Face
+  Liveness: a video of the student doing the move can still pass.
 - **Attendance:** the server re-checks the location (same radius and accuracy
   rules) and then finds the student by face. The roll number and name come from
   the registered student, not from the phone.

@@ -390,7 +390,7 @@ if (loading) {
         );
 
     }
-const submitWithServerFace = async ({ frontImage, turnImage }) => {
+const submitWithServerFace = async ({ frontImage, actionImage, challenge }) => {
     setFaceImage(frontImage);
     setServerCheck({ status: "checking" });
 
@@ -401,7 +401,8 @@ const submitWithServerFace = async ({ frontImage, turnImage }) => {
             session_id: id,
             device_id: deviceId,
             face_image: frontImage,
-            pose_image: turnImage,
+            pose_image: actionImage,
+            challenge,
             latitude: position?.latitude,
             longitude: position?.longitude,
             accuracy: position?.accuracy,
