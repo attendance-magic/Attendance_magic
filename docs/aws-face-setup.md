@@ -91,8 +91,8 @@ again.
 
 - **Registration:** the photo must contain exactly one clear face. The same
   face cannot be registered under a second roll number.
-- **Live check:** the phone asks for 3 random moves (one head turn, blink,
-  smile) and takes two photos automatically: looking straight and turned. The
+- **Live check:** the phone asks for one move, turning the head to a random
+  side, and takes two photos automatically: looking straight and turned. The
   server measures the head angle in both (`DetectFaces`, at least
   `MIN_TURN_DEGREES`, default 20°) and checks both show the same person
   (`CompareFaces`). A flat photo or a phone screen being tilted doesn't change
