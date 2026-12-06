@@ -4,7 +4,7 @@ import { SettingsHelpModal } from "../components/PhoneSetupHelp";
 import { APPROXIMATE_LOCATION_METERS } from "../utils/device";
 import { useParams, useNavigate } from "react-router-dom";
 import API from "../services/api";
-import * as faceapi from "@vladmandic/face-api";
+import { faceapi, loadFaceModels, detectFaceRobust, loadImage } from "../utils/faceDetect";
 import { toast } from "react-hot-toast";
 import { FiAward, FiCheckCircle, FiMapPin, FiClock, FiXCircle, FiRefreshCw, FiAlertTriangle, FiXOctagon, FiHelpCircle } from "react-icons/fi";
 
@@ -51,12 +51,7 @@ function StudentAttendance() {
     useEffect(() => {
         const initFaceApi = async () => {
             try {
-                const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
-                await Promise.all([
-                    faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
-                    faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-                    faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
-                ]);
+                await loadFaceModels();
                 setIsModelsLoaded(true);
             } catch (error) {
                 console.error("Failed to load models:", error);
@@ -109,18 +104,16 @@ function StudentAttendance() {
                 return;
             }
 
-            const img = document.createElement('img');
-            img.crossOrigin = "Anonymous";
-            const imgLoadPromise = new Promise((resolve, reject) => {
-                img.onload = resolve;
-                img.onerror = reject;
-            });
-            img.src = student.face_image_url;
-            await imgLoadPromise;
-            
-            const detection = await faceapi.detectSingleFace(img).withFaceLandmarks().withFaceDescriptor();
+            const img = await loadImage(student.face_image_url, { crossOrigin: true });
+
+            const { detection, error: detectError } = await detectFaceRobust(img);
             if (!detection) {
-                setVerificationStatus({ type: 'ERROR', message: 'Could not detect face in registered image.' });
+                setVerificationStatus({
+                    type: 'ERROR',
+                    message: detectError
+                        ? `Face check failed on this phone: ${detectError}`
+                        : 'Could not detect face in registered image.',
+                });
                 setIsMatching(false);
                 return;
             }
@@ -648,35 +641,36 @@ if (attendanceDone) {
                                 <div className="mb-6">
                                     {!faceImage ? (
                                         <FacialChallenge onChallengeSuccess={async (imgSrc) => {
-                                            if (!isModelsLoaded) {
-                                                toast.error("Models not loaded yet.");
-                                                return;
-                                            }
                                             setIsMatching(true);
                                             setFaceImage(imgSrc);
-                                            
+
                                             try {
-                                                const img = document.createElement("img");
-                                                const imgLoadPromise = new Promise(resolve => {
-                                                    img.onload = resolve;
-                                                    img.onerror = () => resolve(); // prevent hang on error
-                                                });
-                                                img.src = imgSrc;
-                                                await imgLoadPromise;
-                                                
-                                                const detection = await faceapi.detectSingleFace(img).withFaceLandmarks().withFaceDescriptor();
-                                                
+                                                if (!isModelsLoaded) {
+                                                    toast.loading("Loading face models, please wait...", { id: "face-models" });
+                                                }
+                                                const img = await loadImage(imgSrc);
+                                                const { detection, error: detectError } = await detectFaceRobust(img);
+                                                toast.dismiss("face-models");
+
                                                 if (!detection) {
-                                                    toast.error("Face not detected clearly. Try again.");
+                                                    toast.error(
+                                                        detectError
+                                                            ? `Face check failed on this phone: ${detectError}`
+                                                            : "Face not detected clearly. Face the camera in good light and try again.",
+                                                        { duration: 6000 }
+                                                    );
                                                     setFaceImage(null);
-                                                    setIsMatching(false);
                                                     return;
                                                 }
-                                                
+
                                                 setCapturedDescriptor(detection.descriptor);
                                             } catch (error) {
                                                 console.error("Capture processing error:", error);
-                                                toast.error("Error processing face. Please try again.");
+                                                toast.dismiss("face-models");
+                                                toast.error(
+                                                    `Error processing face: ${error?.message || error}. Please try again.`,
+                                                    { duration: 6000 }
+                                                );
                                                 setFaceImage(null);
                                             } finally {
                                                 setIsMatching(false);

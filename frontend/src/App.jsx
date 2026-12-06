@@ -9,12 +9,16 @@ import FacultyDashboard from "./pages/FacultyDashboard";
 import StudentAttendance from "./pages/StudentAttendance";
 import StudentRegistration from "./pages/StudentRegistration";
 import { InAppBrowserGate } from "./components/PhoneSetupHelp";
+import { Toaster } from "react-hot-toast";
 
 function App() {
 
     return (
 
         <BrowserRouter>
+
+            {/* Shows toast messages (errors, success) on every page */}
+            <Toaster position="top-center" />
 
             <Routes>
 

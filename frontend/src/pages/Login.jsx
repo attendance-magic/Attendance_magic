@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import API from "../services/api";
-import { toast, Toaster } from "react-hot-toast";
+import { toast } from "react-hot-toast";
 import { User, Lock, Eye, EyeOff, ArrowRight, Mail } from "lucide-react";
 
 const inputStyle = {
@@ -115,7 +115,6 @@ function Login() {
 
     return (
         <div className="w-full min-h-screen relative flex items-center justify-center md:block font-sans overflow-hidden bg-black animate-fade-in">
-            <Toaster position="top-center" />
             <style>
                 {`
                     @keyframes fadeIn {
