@@ -39,6 +39,11 @@ function StudentAttendance() {
     const [capturedDescriptor, setCapturedDescriptor] = useState(null);
     const [verificationStatus, setVerificationStatus] = useState(null);
 
+    // Server face matching (AWS): the phone sends one photo, the server finds the student
+    const serverFaceMode = session?.face_match === "server";
+    const [serverCheck, setServerCheck] = useState(null); // { status: "checking" | "error", message, code }
+    const lastPositionRef = useRef(null);
+
     const deviceId = (() => {
         let id = localStorage.getItem("device_id");
         if (!id) {
@@ -48,7 +53,10 @@ function StudentAttendance() {
         return id;
     })();
 
+    // The old on-phone face check needs ~12 MB of models; the server check does not.
     useEffect(() => {
+        if (!session || session.face_match === "server") return;
+
         const initFaceApi = async () => {
             try {
                 await loadFaceModels();
@@ -60,6 +68,9 @@ function StudentAttendance() {
         };
 
         initFaceApi();
+    }, [session]);
+
+    useEffect(() => {
         loadSession();
 
         const interval = setInterval(async () => {
@@ -245,6 +256,13 @@ setSection(response.data.section || "A");
                 );
                 
                 setVerified(response.data.verified);
+                if (response.data.verified) {
+                    lastPositionRef.current = {
+                        latitude: position.coords.latitude,
+                        longitude: position.coords.longitude,
+                        accuracy: position.coords.accuracy,
+                    };
+                }
                 setDistance(response.data.distance);
                 setGpsAccuracy(response.data.gps_accuracy);
                 setLocationReason(response.data.reason);
@@ -372,6 +390,43 @@ if (loading) {
         );
 
     }
+const submitWithServerFace = async (imgSrc) => {
+    setFaceImage(imgSrc);
+    setServerCheck({ status: "checking" });
+
+    const position = lastPositionRef.current;
+
+    try {
+        const response = await API.post("mark-attendance/", {
+            session_id: id,
+            device_id: deviceId,
+            face_image: imgSrc,
+            latitude: position?.latitude,
+            longitude: position?.longitude,
+            accuracy: position?.accuracy,
+        });
+
+        const record = response.data.data;
+        setName(record.name);
+        setRollNumber(record.roll_number);
+        setDepartment(record.department);
+        setSection(record.section);
+        toast.success(`Attendance marked for ${record.name}`);
+        setAttendanceDone(true);
+    } catch (error) {
+        setServerCheck({
+            status: "error",
+            message: error.response?.data?.message || "Could not reach the server. Check your internet and try again.",
+            code: error.response?.data?.code,
+        });
+    }
+};
+
+const retryServerFace = () => {
+    setServerCheck(null);
+    setFaceImage(null);
+};
+
 const markAttendance = async () => {
 
     if (!verified) {
@@ -641,7 +696,65 @@ if (attendanceDone) {
                         )
                     }
 
-                    {                        verified && (
+                    {verified && serverFaceMode && (
+                        <>
+                            <hr className="my-8" />
+                            {!faceImage ? (
+                                <FacialChallenge onChallengeSuccess={submitWithServerFace} />
+                            ) : (
+                                <div className="text-center">
+                                    <h2 className="text-2xl font-bold mb-4">Face Verification</h2>
+                                    <img src={faceImage} alt="Captured Face" className="w-full rounded-xl border max-w-md mx-auto" />
+
+                                    {serverCheck?.status === "checking" && (
+                                        <p className="text-blue-600 font-semibold mt-4 text-lg">
+                                            ⏳ Checking your face and marking attendance...
+                                        </p>
+                                    )}
+
+                                    {serverCheck?.status === "error" && (
+                                        <div className="mt-5">
+                                            <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded-xl flex items-start gap-2 text-left">
+                                                <FiXCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
+                                                <span className="font-medium">{serverCheck.message}</span>
+                                            </div>
+
+                                            {serverCheck.code === "location" ? (
+                                                <button
+                                                    onClick={() => {
+                                                        retryServerFace();
+                                                        setVerified(false);
+                                                        verifyLocation(false);
+                                                    }}
+                                                    className="mt-4 w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-xl font-bold flex items-center justify-center gap-2"
+                                                >
+                                                    <FiMapPin className="w-5 h-5" /> Verify Location Again
+                                                </button>
+                                            ) : (
+                                                <button
+                                                    onClick={retryServerFace}
+                                                    className="mt-4 w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-xl font-bold flex items-center justify-center gap-2"
+                                                >
+                                                    <FiRefreshCw className="w-5 h-5" /> Try Again
+                                                </button>
+                                            )}
+
+                                            {serverCheck.code === "not_registered" && (
+                                                <button
+                                                    onClick={() => navigate("/register")}
+                                                    className="mt-3 w-full bg-gray-100 hover:bg-gray-200 text-gray-800 py-3 rounded-xl font-bold"
+                                                >
+                                                    Register as a new student
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </>
+                    )}
+
+                    {                        verified && !serverFaceMode && (
 
                             <>
 

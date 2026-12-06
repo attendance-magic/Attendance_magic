@@ -77,6 +77,8 @@ class Student(models.Model):
     section = models.CharField(max_length=10)
     face_image_url = models.URLField(null=True, blank=True)
     face_descriptor = models.JSONField(null=True, blank=True)
+    # FaceId in the AWS Rekognition collection (set at registration)
+    rekognition_face_id = models.CharField(max_length=64, null=True, blank=True, db_index=True)
 
     def __str__(self):
         return self.roll_number

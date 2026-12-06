@@ -30,6 +30,7 @@ from .serializers import (
     StudentSerializer
 )
 import cloudinary.uploader
+from . import face_service
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -199,9 +200,44 @@ def session_details(request, session_id):
 
         "expires_at": session.expires_at,
 
-        "is_active": session.is_active
+        "is_active": session.is_active,
+
+        # "server": phone sends one photo, server matches it with AWS Rekognition
+        # "client": old on-phone face check
+        "face_match": "server" if face_service.is_enabled() else "client"
 
     })
+
+
+MAX_GPS_ACCURACY_METERS = 200
+
+
+def _location_problem(session, latitude, longitude, accuracy):
+    """Same rules as verify_location. Returns None if OK, else a message."""
+    try:
+        latitude = float(latitude)
+        longitude = float(longitude)
+    except (TypeError, ValueError):
+        return "Location is missing. Please verify your location again."
+
+    try:
+        accuracy = float(accuracy)
+    except (TypeError, ValueError):
+        accuracy = 9999.0
+
+    if accuracy > MAX_GPS_ACCURACY_METERS:
+        return "Location accuracy is too low. Please verify your location again."
+
+    distance = calculate_distance(
+        session.faculty_latitude,
+        session.faculty_longitude,
+        latitude,
+        longitude,
+    )
+    if distance > session.radius:
+        return "You are outside the attendance area."
+
+    return None
 
 
 @api_view(["POST"])
@@ -280,7 +316,8 @@ def verify_location(request):
 @api_view(["POST"])
 def mark_attendance(request):
 
-    print("Incoming Data:", request.data)
+    if face_service.is_enabled():
+        return _mark_attendance_with_server_face_match(request)
 
     session_id = request.data.get("session_id")
     roll_number = request.data.get("roll_number")
@@ -399,6 +436,85 @@ def mark_attendance(request):
         },
         status=400
     )
+def _mark_attendance_with_server_face_match(request):
+    """The phone sends a photo + location; the server works out who it is."""
+
+    session_id = request.data.get("session_id")
+    device_id = request.data.get("device_id")
+    face_image = request.data.get("face_image")
+
+    session = AttendanceSession.objects.filter(id=session_id, is_active=True).first()
+    if not session:
+        return Response({"message": "Attendance Session Not Found"}, status=404)
+
+    if timezone.now() > session.expires_at:
+        session.is_active = False
+        session.save()
+        return Response({"message": "Attendance Session Expired"}, status=400)
+
+    problem = _location_problem(
+        session,
+        request.data.get("latitude"),
+        request.data.get("longitude"),
+        request.data.get("accuracy"),
+    )
+    if problem:
+        return Response({"message": problem, "code": "location"}, status=400)
+
+    try:
+        image_bytes = face_service.image_bytes_from_data_url(face_image)
+        match = face_service.search_face(image_bytes)
+    except face_service.FaceError as error:
+        return Response({"message": str(error), "code": "face"}, status=400)
+    except Exception as error:
+        print("Face service error:", repr(error))
+        return Response(
+            {"message": "Face check is temporarily unavailable. Please try again in a minute."},
+            status=503,
+        )
+
+    student = None
+    if match:
+        face_id, similarity = match
+        student = Student.objects.filter(rekognition_face_id=face_id).first()
+
+    if not student:
+        return Response(
+            {
+                "message": "Face not recognised. If you have not registered yet, please register first.",
+                "code": "not_registered",
+            },
+            status=400,
+        )
+
+    if AttendanceRecord.objects.filter(session=session, roll_number=student.roll_number).exists():
+        return Response(
+            {"message": f"Attendance already marked for {student.name} ({student.roll_number})."},
+            status=400,
+        )
+
+    if device_id and AttendanceRecord.objects.filter(session=session, device_id=device_id).exists():
+        return Response(
+            {"message": "Attendance has already been submitted from this device."},
+            status=400,
+        )
+
+    record = AttendanceRecord.objects.create(
+        session=session,
+        name=student.name,
+        roll_number=student.roll_number,
+        department=student.department,
+        section=student.section,
+        device_id=device_id,
+    )
+
+    return Response({
+        "message": "Attendance Marked Successfully",
+        "data": AttendanceRecordSerializer(record).data,
+        "similarity": round(match[1], 1),
+    })
+
+
 # ===== FACULTY DASHBOARD APIs =====
 
 
@@ -545,31 +661,73 @@ def end_session(request):
 def register_student(request):
     data = request.data
     face_image = data.get("face_image")
-    
+    roll_number = (data.get("roll_number") or "").strip()
+
     if not face_image:
         return Response({"message": "Face image is required"}, status=400)
-    
+
+    if not roll_number or not (data.get("name") or "").strip():
+        return Response({"message": "Name and roll number are required"}, status=400)
+
+    if Student.objects.filter(roll_number__iexact=roll_number).exists():
+        return Response({"message": f"Roll number {roll_number} is already registered."}, status=400)
+
+    face_id = None
+    if face_service.is_enabled():
+        try:
+            image_bytes = face_service.image_bytes_from_data_url(face_image)
+
+            # One person must not register under two roll numbers
+            existing = face_service.search_face(image_bytes)
+            if existing:
+                other = Student.objects.filter(rekognition_face_id=existing[0]).first()
+                if other:
+                    return Response(
+                        {"message": f"This face is already registered as {other.roll_number}."},
+                        status=400,
+                    )
+
+            face_id = face_service.index_face(image_bytes, roll_number)
+        except face_service.FaceError as error:
+            return Response({"message": str(error)}, status=400)
+        except Exception as error:
+            print("Face service error:", repr(error))
+            return Response(
+                {"message": "Face check is temporarily unavailable. Please try again in a minute."},
+                status=503,
+            )
+
     try:
         upload_data = cloudinary.uploader.upload(face_image, folder="attendance_magic/students")
         face_image_url = upload_data.get("secure_url")
     except Exception as e:
+        face_service.delete_faces([face_id]) if face_id else None
         return Response({"message": f"Cloudinary upload failed: {str(e)}"}, status=500)
-    
+
     student_data = {
         "name": data.get("name"),
-        "roll_number": data.get("roll_number"),
+        "roll_number": roll_number,
         "department": data.get("department"),
         "section": data.get("section"),
         "face_image_url": face_image_url,
-        "face_descriptor": data.get("face_descriptor")
+        "face_descriptor": data.get("face_descriptor"),
+        "rekognition_face_id": face_id,
     }
-    
+
     serializer = StudentSerializer(data=student_data)
     if serializer.is_valid():
         serializer.save()
         return Response({"message": "Student registered successfully", "data": serializer.data})
-    
-    return Response(serializer.errors, status=400)
+
+    if face_id:
+        face_service.delete_faces([face_id])
+
+    first_error = next(iter(serializer.errors.values()), ["Invalid details"])
+    return Response(
+        {"message": str(first_error[0]) if isinstance(first_error, list) else str(first_error),
+         "errors": serializer.errors},
+        status=400,
+    )
 
 @api_view(["GET"])
 def get_students(request):
