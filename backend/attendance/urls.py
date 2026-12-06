@@ -14,7 +14,7 @@ from .views import (
     get_students,
 )
 
-from .auth_views import LoginView
+from .auth_views import LoginView, FacultyRegisterView
 from rest_framework_simplejwt.views import TokenRefreshView
 
 urlpatterns = [
@@ -27,6 +27,7 @@ urlpatterns = [
     path("attendance-list/", attendance_list),
     path("export-excel/", export_excel),
     path("login/", LoginView.as_view()),
+    path("faculty/register/", FacultyRegisterView.as_view()),
 
     path(
         "token/refresh/",

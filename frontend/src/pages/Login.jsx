@@ -2,7 +2,22 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import API from "../services/api";
 import { toast, Toaster } from "react-hot-toast";
-import { User, Lock, Eye, EyeOff, ArrowRight } from "lucide-react";
+import { User, Lock, Eye, EyeOff, ArrowRight, Mail } from "lucide-react";
+
+const inputStyle = {
+    background: 'rgba(255,255,255,0.08)',
+    border: '1px solid rgba(255,255,255,0.15)'
+};
+
+const focusInput = (e) => {
+    e.target.style.background = 'rgba(255,255,255,0.15)';
+    e.target.style.borderColor = '#ff5a00';
+};
+
+const blurInput = (e) => {
+    e.target.style.background = 'rgba(255,255,255,0.08)';
+    e.target.style.borderColor = 'rgba(255,255,255,0.15)';
+};
 
 function Login() { 
     const navigate = useNavigate();
@@ -12,6 +27,55 @@ function Login() {
     const [message, setMessage] = useState("");
     const [loading, setLoading] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
+    const [isRegister, setIsRegister] = useState(false);
+    const [email, setEmail] = useState("");
+    const [confirmPassword, setConfirmPassword] = useState("");
+
+    const switchMode = () => {
+        setIsRegister(!isRegister);
+        setMessage("");
+        setPassword("");
+        setConfirmPassword("");
+    };
+
+    const register = async () => {
+        if (!username.trim() || !password) {
+            setMessage("Username and password are required");
+            return;
+        }
+        if (password !== confirmPassword) {
+            setMessage("Passwords do not match");
+            return;
+        }
+
+        setLoading(true);
+        setMessage("");
+        const loadingToast = toast.loading("Creating account...");
+
+        try {
+            const response = await API.post(
+                "faculty/register/",
+                {
+                    username: username.trim(),
+                    email: email.trim(),
+                    password,
+                }
+            );
+
+            localStorage.setItem("access", response.data.access);
+            localStorage.setItem("refresh", response.data.refresh);
+
+            toast.success("Account created!", { id: loadingToast });
+            navigate("/faculty");
+        }
+        catch (error) {
+            const errorText = error.response?.data?.error || "Registration failed. Please try again.";
+            toast.error(errorText, { id: loadingToast });
+            setMessage(errorText);
+        } finally {
+            setLoading(false);
+        }
+    };
 
     const login = async () => {
         setLoading(true);
@@ -146,10 +210,14 @@ function Login() {
                 >
                     <div className="text-left mb-10">
                         <h2 className="text-[38px] sm:text-[42px] font-extrabold text-white mb-2 tracking-tight">
-                            Welcome <span className="text-[#ff5a00]">Back</span>
+                            {isRegister ? (
+                                <>Faculty <span className="text-[#ff5a00]">Sign Up</span></>
+                            ) : (
+                                <>Welcome <span className="text-[#ff5a00]">Back</span></>
+                            )}
                         </h2>
                         <p className="text-gray-300 font-medium text-[16px] sm:text-[17px] tracking-wide">
-                            Login to your account to continue
+                            {isRegister ? "Create your faculty account" : "Login to your account to continue"}
                         </p>
                     </div>
 
@@ -181,6 +249,27 @@ function Login() {
                                 />
                             </div>
                         </div>
+
+                        {/* Email Input (registration only) */}
+                        {isRegister && (
+                            <div>
+                                <div className="relative group">
+                                    <div className="absolute inset-y-0 left-0 pl-5 flex items-center pointer-events-none">
+                                        <Mail className="h-[20px] w-[20px]" style={{ color: 'rgba(255,255,255,0.7)' }} strokeWidth={2.5} />
+                                    </div>
+                                    <input
+                                        type="email"
+                                        className="block w-full h-[60px] pl-[52px] pr-5 rounded-[16px] focus:outline-none focus:ring-[2px] focus:ring-[#ff5a00]/50 transition-all duration-300 text-white font-medium text-[16px]"
+                                        style={inputStyle}
+                                        placeholder="Enter email (optional)"
+                                        value={email}
+                                        onChange={(e) => setEmail(e.target.value)}
+                                        onFocus={focusInput}
+                                        onBlur={blurInput}
+                                    />
+                                </div>
+                            </div>
+                        )}
 
                         {/* Password Input */}
                         <div>
@@ -218,8 +307,29 @@ function Login() {
                             </div>
                         </div>
 
+                        {/* Confirm Password (registration only) */}
+                        {isRegister && (
+                            <div>
+                                <div className="relative group">
+                                    <div className="absolute inset-y-0 left-0 pl-5 flex items-center pointer-events-none">
+                                        <Lock className="h-[20px] w-[20px]" style={{ color: 'rgba(255,255,255,0.7)' }} strokeWidth={2.5} />
+                                    </div>
+                                    <input
+                                        type={showPassword ? "text" : "password"}
+                                        className="block w-full h-[60px] pl-[52px] pr-5 rounded-[16px] focus:outline-none focus:ring-[2px] focus:ring-[#ff5a00]/50 transition-all duration-300 text-white font-medium text-[16px]"
+                                        style={inputStyle}
+                                        placeholder="Confirm password"
+                                        value={confirmPassword}
+                                        onChange={(e) => setConfirmPassword(e.target.value)}
+                                        onFocus={focusInput}
+                                        onBlur={blurInput}
+                                    />
+                                </div>
+                            </div>
+                        )}
+
                         {/* Additional Options */}
-                        <div className="flex items-center justify-between text-[14px] pt-2 pb-2">
+                        <div className={`${isRegister ? 'hidden' : 'flex'} items-center justify-between text-[14px] pt-2 pb-2`}>
                             <label className="flex items-center gap-3 cursor-pointer group">
                                 <div className="relative flex items-center justify-center">
                                     <input
@@ -249,16 +359,28 @@ function Login() {
                         {/* Login Button */}
                         <div className="pt-4">
                             <button
-                                onClick={login}
+                                onClick={isRegister ? register : login}
                                 disabled={loading}
                                 className={`w-full h-[60px] flex items-center justify-center gap-3 ${loading ? 'bg-orange-500/50 cursor-not-allowed shadow-none' : 'bg-gradient-to-r from-[#ff5a00] to-[#e63a00] hover:shadow-[0_12px_30px_rgba(255,90,0,0.4)] hover:-translate-y-[2px]'} text-white font-bold text-[18px] tracking-wide rounded-[18px] shadow-[0_4px_20px_rgba(255,90,0,0.3)] transition-all duration-300 group`}
                             >
-                                <span>{loading ? "Processing..." : "Login"}</span>
+                                <span>{loading ? "Processing..." : (isRegister ? "Create Account" : "Login")}</span>
                                 {!loading && (
                                     <ArrowRight className="w-[22px] h-[22px] group-hover:translate-x-1.5 transition-transform duration-300" strokeWidth={2.5} />
                                 )}
                             </button>
                         </div>
+
+                        {/* Switch between Login and Register */}
+                        <p className="text-center text-[15px] text-gray-300 font-medium tracking-wide">
+                            {isRegister ? "Already have an account?" : "New faculty member?"}{" "}
+                            <button
+                                type="button"
+                                onClick={switchMode}
+                                className="font-bold text-[#ff5a00] hover:text-[#ff8c00] transition-colors"
+                            >
+                                {isRegister ? "Login" : "Register here"}
+                            </button>
+                        </p>
                     </div>
                 </div>
             </div>
