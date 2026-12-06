@@ -75,10 +75,18 @@ function StudentAttendance() {
                     clearInterval(interval);
                 }
             }
-        }, 3000);
+        }, 20000); // light check; the exact end time is handled below
 
         return () => clearInterval(interval);
     }, [id]);
+
+    // End the page exactly at the session's end time, without asking the server.
+    useEffect(() => {
+        if (!session?.expires_at || attendanceDone) return;
+        const msLeft = Math.max(new Date(session.expires_at) - Date.now(), 0);
+        const timer = setTimeout(() => setSessionExpired(true), msLeft);
+        return () => clearTimeout(timer);
+    }, [session, attendanceDone]);
 
     const verifyFace1to1 = async () => {
         const cleanRollNumber = inputRollNumber.trim();

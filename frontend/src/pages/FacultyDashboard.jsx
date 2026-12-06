@@ -15,9 +15,8 @@ function FacultyDashboard() {
     const [search, setSearch] = useState("");
     const studentTableRef = useRef(null);
     
-    const [selectedDepartment, setSelectedDepartment] = useState(null);
-
-const [selectedSection, setSelectedSection] = useState(null);
+    // The session whose student list is shown: { id, label }
+    const [selectedSession, setSelectedSession] = useState(null);
 
     const [radius, setRadius] = useState(100);
     const [duration, setDuration] = useState(2);
@@ -112,68 +111,58 @@ const [selectedSection, setSelectedSection] = useState(null);
 
     };
 
-  const fetchStudents = async (
-    department,
-    section,
-    shouldScroll = false
-) => {
+    const sessionLabel = (session, number) => {
+        const date = new Date(session.started_at).toLocaleDateString("en-GB").replaceAll("/", "-");
+        const time = new Date(session.started_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        return `Session ${number} (${date}, ${time})`;
+    };
 
-    setSelectedDepartment(department);
-    setSelectedSection(section);
-
-    try {
-
-        const response = await API.get(
-            `attendance-list/?department=${department}&section=${section}`
-        );
-
+    const loadStudents = async (sessionId) => {
+        const response = await API.get(`attendance-list/?session_id=${sessionId}`);
         setStudents(response.data);
-       if (shouldScroll) {
+    };
 
-    setTimeout(() => {
+    const fetchStudents = async (session, number, shouldScroll = false) => {
 
-        studentTableRef.current?.scrollIntoView({
+        setSelectedSession({ id: session.session_id, label: sessionLabel(session, number) });
+        setSearch("");
 
-            behavior: "smooth",
+        try {
 
-            block: "start"
+            await loadStudents(session.session_id);
 
-        });
+            if (shouldScroll) {
+                setTimeout(() => {
+                    studentTableRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }, 100);
+            }
 
-    }, 100);
+        }
 
-}
+        catch (error) {
 
-    }
+            console.log(error);
 
-    catch (error) {
+        }
 
-        console.log(error);
+    };
 
-    }
-
-};
 useEffect(() => {
 
+    // Refresh counts and the open list while the dashboard is open
     const interval = setInterval(() => {
 
         fetchSummary();
 
-        if (selectedDepartment && selectedSection) {
-
-           fetchStudents(
-    selectedDepartment,
-    selectedSection,
-    false
-);
-
+        if (selectedSession) {
+            loadStudents(selectedSession.id).catch((error) => console.log(error));
         }
 
-    }, 3000);
+    }, 5000);
 
     return () => clearInterval(interval);
 
-}, [selectedDepartment, selectedSection]);
+}, [selectedSession]);
 
     const startSession = () => {
         if (!navigator.geolocation) {
@@ -297,21 +286,10 @@ useEffect(() => {
 
 };
 
-    const groupedSummary = {};
-
-summary.forEach((item) => {
-
-    const date = item.attendance_date;
-
-    if (!groupedSummary[date]) {
-
-        groupedSummary[date] = [];
-
-    }
-
-    groupedSummary[date].push(item);
-
-});
+    const isToday = (value) => new Date(value).toDateString() === new Date().toDateString();
+    const todaysSessions = summary.filter((session) => isToday(session.started_at));
+    // Latest session today (the summary comes newest first)
+    const latestToday = todaysSessions[0];
 
     return (
         <div className="min-h-screen bg-slate-50 p-4 md:p-8">
@@ -328,18 +306,13 @@ summary.forEach((item) => {
 
                 <StatsCard
                     title="Today's Sessions"
-                    value={sessionActive ? 1 : 0}
+                    value={todaysSessions.length}
                     color="bg-blue-600"
                 />
 
                 <StatsCard
-    title="Present Students"
-    value={
-        summary.reduce(
-            (total, item) => total + item.student_count,
-            0
-        )
-    }
+    title={sessionActive ? "Present (Live Session)" : "Present (Last Session)"}
+    value={latestToday ? latestToday.student_count : 0}
     color="bg-green-600"
 />
 
@@ -484,12 +457,10 @@ summary.forEach((item) => {
             <hr className="my-10 border-gray-200" />
 
             <AttendanceSummary
-
-    groupedSummary={groupedSummary}
-
-    fetchStudents={fetchStudents}
-
-/>
+                sessions={summary}
+                selectedSessionId={selectedSession?.id}
+                fetchStudents={fetchStudents}
+            />
             <div className="mt-6 mb-4 relative">
     <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
         <FiSearch className="text-gray-400 w-5 h-5" />
@@ -507,6 +478,8 @@ summary.forEach((item) => {
           <div ref={studentTableRef}>
 
     <StudentTable
+        sessionId={selectedSession?.id}
+        sessionLabel={selectedSession?.label}
         students={students.filter((student) =>
             student.name.toLowerCase().includes(search.toLowerCase()) ||
             student.roll_number.toLowerCase().includes(search.toLowerCase())

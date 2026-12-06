@@ -124,6 +124,7 @@ def start_session(request):
 
     return Response(serializer.errors, status=400)
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def active_session(request):
 
     AttendanceSession.objects.filter(
@@ -133,7 +134,9 @@ def active_session(request):
         is_active=False
     )
 
+    # Only this faculty's own running session
     session = AttendanceSession.objects.filter(
+        faculty=request.user,
         is_active=True
     ).first()
 
@@ -404,88 +407,113 @@ def mark_attendance(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def attendance_summary(request):
+    """One entry per attendance session of the logged-in faculty, newest first."""
 
-    summary = (
-
-        AttendanceRecord.objects
-
-        .annotate(
-            attendance_date=TruncDate("attendance_time")
-        )
-
-        .values(
-            "attendance_date",
-            "department",
-            "section"
-        )
-
-        .annotate(
-            student_count=Count("id")
-        )
-
-        .order_by(
-            "-attendance_date",
-            "department",
-            "section"
-        )
-
+    sessions = (
+        AttendanceSession.objects
+        .filter(faculty=request.user)
+        .annotate(student_count=Count("attendancerecord"))
+        .order_by("-created_at")
     )
 
+    now = timezone.now()
+    summary = []
+
+    for session in sessions:
+        sections = (
+            AttendanceRecord.objects
+            .filter(session=session)
+            .values("department", "section")
+            .annotate(count=Count("id"))
+            .order_by("department", "section")
+        )
+
+        summary.append({
+            "session_id": session.id,
+            "attendance_date": timezone.localtime(session.created_at).date().isoformat(),
+            "started_at": session.created_at,
+            "expires_at": session.expires_at,
+            "is_active": session.is_active and session.expires_at > now,
+            "student_count": session.student_count,
+            "sections": [
+                {
+                    "department": row["department"],
+                    "section": row["section"],
+                    "count": row["count"],
+                }
+                for row in sections
+            ],
+        })
+
     return Response(summary)
+
+
+def _faculty_session_or_404(request):
+    session_id = request.GET.get("session_id")
+
+    if not session_id:
+        return None, Response({"message": "session_id is required"}, status=400)
+
+    session = AttendanceSession.objects.filter(
+        id=session_id,
+        faculty=request.user
+    ).first()
+
+    if not session:
+        return None, Response({"message": "Session not found"}, status=404)
+
+    return session, None
+
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def attendance_list(request):
+    """Students who marked attendance in one session."""
 
-    department = request.GET.get(
-        "department"
-    )
-
-    section = request.GET.get(
-        "section"
-    )
+    session, error = _faculty_session_or_404(request)
+    if error:
+        return error
 
     records = AttendanceRecord.objects.filter(
-        department=department,
-        section=section
-    ).order_by(
-        "roll_number"
-    )
+        session=session
+    ).order_by("attendance_time")
 
-    serializer = AttendanceRecordSerializer(
-        records,
-        many=True
-    )
+    serializer = AttendanceRecordSerializer(records, many=True)
 
-    return Response(serializer.data)   
+    return Response(serializer.data)
+
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def export_excel(request):
+    """CSV (opens in Excel) of one session's attendance."""
 
-    department = request.GET.get("department")
-    section = request.GET.get("section")
+    session, error = _faculty_session_or_404(request)
+    if error:
+        return error
 
     records = AttendanceRecord.objects.filter(
-        department=department,
-        section=section
-    )
+        session=session
+    ).order_by("attendance_time")
+
+    started = timezone.localtime(session.created_at)
 
     response = HttpResponse(content_type="text/csv")
-    filename = f"{department}_{section}_Attendance.csv"
+    filename = f"Attendance_Session{session.id}_{started.strftime('%Y-%m-%d_%H%M')}.csv"
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
 
     import csv
     writer = csv.writer(response)
-    writer.writerow(["Name", "Roll Number", "Department", "Section", "Attendance Time"])
-    
-    for record in records:
+    writer.writerow(["S.No", "Name", "Roll Number", "Department", "Section", "Attendance Time"])
+
+    for index, record in enumerate(records, start=1):
         writer.writerow([
+            index,
             record.name,
             record.roll_number,
             record.department,
             record.section,
-            record.attendance_time.strftime("%I:%M:%S %p")
+            timezone.localtime(record.attendance_time).strftime("%d-%m-%Y %I:%M:%S %p")
         ])
 
     return response

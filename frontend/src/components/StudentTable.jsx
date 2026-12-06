@@ -1,49 +1,34 @@
 import React from "react";
 import API from "../services/api";
 import { FiUsers, FiDownload } from "react-icons/fi";
-function StudentTable({ students }) {
+function StudentTable({ students, sessionLabel, sessionId }) {
 const downloadExcel = async () => {
 
-    const department = students[0]?.department;
-    const section = students[0]?.section;
-
-    if (!department || !section) {
-
+    if (!sessionId || students.length === 0) {
         alert("No attendance data.");
-
         return;
-
     }
 
     try {
 
         const response = await API.get(
-
-            `export-excel/?department=${department}&section=${section}`,
-
-            {
-                responseType: "blob",
-            }
-
+            `export-excel/?session_id=${sessionId}`,
+            { responseType: "blob" }
         );
 
-        const url = window.URL.createObjectURL(
+        // Use the file name the server chose (includes session and date)
+        const disposition = response.headers["content-disposition"] || "";
+        const match = disposition.match(/filename="?([^"]+)"?/);
+        const fileName = match ? match[1] : `Attendance_Session${sessionId}.csv`;
 
-            new Blob([response.data])
-
-        );
-
+        const url = window.URL.createObjectURL(new Blob([response.data]));
         const link = document.createElement("a");
-
         link.href = url;
-
-        link.download = `${department}_${section}_Attendance.xlsx`;
-
+        link.download = fileName;
         document.body.appendChild(link);
-
         link.click();
-
         link.remove();
+        window.URL.revokeObjectURL(url);
 
     }
 
@@ -67,7 +52,7 @@ const downloadExcel = async () => {
                 <div className="flex items-center gap-2">
                     <FiUsers className="text-blue-600 w-7 h-7" />
                     <h2 className="text-2xl font-bold text-gray-900">
-                        Student List
+                        Student List{sessionLabel ? ` – ${sessionLabel}` : ""}
                     </h2>
                 </div>
 
