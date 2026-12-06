@@ -3,6 +3,7 @@ import Webcam from "react-webcam";
 import API from "../services/api";
 import { toast } from "react-hot-toast";
 import { FiEdit3, FiCheckCircle, FiCamera, FiRefreshCw } from "react-icons/fi";
+import { SettingsHelpModal } from "../components/PhoneSetupHelp";
 
 export default function StudentRegistration() {
     const webcamRef = useRef(null);
@@ -14,6 +15,9 @@ export default function StudentRegistration() {
     const [isRegistering, setIsRegistering] = useState(false);
     const [capturedImage, setCapturedImage] = useState(null);
     const [registrationSuccess, setRegistrationSuccess] = useState(false);
+    const [cameraBlocked, setCameraBlocked] = useState(false);
+    // Changing this key remounts the webcam so it asks for the camera again.
+    const [webcamKey, setWebcamKey] = useState(0);
 
     const handleCapture = () => {
         const imageSrc = webcamRef.current.getScreenshot();
@@ -65,7 +69,17 @@ export default function StudentRegistration() {
 
     return (
         <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center py-6 md:py-10 px-4 relative">
-            
+            {cameraBlocked && (
+                <SettingsHelpModal
+                    type="camera_denied"
+                    onRetry={() => {
+                        setCameraBlocked(false);
+                        setWebcamKey((k) => k + 1);
+                    }}
+                    onClose={() => setCameraBlocked(false)}
+                />
+            )}
+
             <div className="bg-white shadow-[0_8px_30px_rgb(0,0,0,0.12)] rounded-3xl p-6 md:p-10 w-full max-w-4xl relative z-10">
                 <div className="flex justify-center items-center gap-3 mb-2">
                     <FiEdit3 className="text-blue-600 w-8 h-8 md:w-10 md:h-10" />
@@ -86,6 +100,8 @@ export default function StudentRegistration() {
                         {!capturedImage ? (
                             <>
                                 <Webcam
+                                    key={webcamKey}
+                                    onUserMediaError={() => setCameraBlocked(true)}
                                     audio={false}
                                     ref={webcamRef}
                                     screenshotFormat="image/jpeg"

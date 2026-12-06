@@ -8,6 +8,7 @@ import Login from "./pages/Login";
 import FacultyDashboard from "./pages/FacultyDashboard";
 import StudentAttendance from "./pages/StudentAttendance";
 import StudentRegistration from "./pages/StudentRegistration";
+import { InAppBrowserGate } from "./components/PhoneSetupHelp";
 
 function App() {
 
@@ -32,13 +33,13 @@ function App() {
                 {/* Student Attendance */}
                 <Route
                     path="/attendance/:id"
-                    element={<StudentAttendance />}
+                    element={<InAppBrowserGate><StudentAttendance /></InAppBrowserGate>}
                 />
 
                 {/* Student Registration */}
                 <Route
                     path="/register"
-                    element={<StudentRegistration />}
+                    element={<InAppBrowserGate><StudentRegistration /></InAppBrowserGate>}
                 />
 
             </Routes>

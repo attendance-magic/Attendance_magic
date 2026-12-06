@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FiCamera } from "react-icons/fi";
+import { SettingsHelpModal } from "./PhoneSetupHelp";
 
 const CHALLENGES = [
     { id: "TURN_LEFT", text: "Turn Head Left" },
@@ -25,6 +26,19 @@ export default function FacialChallenge({ onChallengeSuccess }) {
     const cameraRef = useRef(null);
     const successTriggered = useRef(false);
     const faceMeshRef = useRef(null);
+    const [cameraBlocked, setCameraBlocked] = useState(false);
+
+    const startCamera = async () => {
+        if (!cameraRef.current) return;
+        try {
+            await cameraRef.current.start();
+            setCameraBlocked(false);
+        } catch (error) {
+            console.error("Camera start failed:", error);
+            setStatus("Camera access is blocked.");
+            setCameraBlocked(true);
+        }
+    };
 
     useEffect(() => {
         const randomChallenge = CHALLENGES[Math.floor(Math.random() * CHALLENGES.length)];
@@ -174,8 +188,8 @@ export default function FacialChallenge({ onChallengeSuccess }) {
                         width: 640,
                         height: 480
                     });
-                    camera.start();
                     cameraRef.current = camera;
+                    await startCamera();
                 }
             } catch (error) {
                 console.error("Failed to load MediaPipe:", error);
@@ -206,6 +220,13 @@ export default function FacialChallenge({ onChallengeSuccess }) {
 
     return (
         <div className="flex flex-col items-center">
+            {cameraBlocked && (
+                <SettingsHelpModal
+                    type="camera_denied"
+                    onRetry={startCamera}
+                    onClose={() => setCameraBlocked(false)}
+                />
+            )}
             <h2 className="text-2xl font-bold mb-2">Live Verification</h2>
             <div className={`p-4 rounded-xl font-bold mb-4 text-center w-full text-lg shadow-sm transition-colors duration-300 ${livenessVerified ? 'bg-green-100 text-green-800' : 'bg-blue-100 text-blue-800'}`}>
                 {status}

@@ -1,5 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import FacialChallenge from "../components/FacialChallenge";
+import { SettingsHelpModal } from "../components/PhoneSetupHelp";
+import { APPROXIMATE_LOCATION_METERS } from "../utils/device";
 import { useParams, useNavigate } from "react-router-dom";
 import API from "../services/api";
 import * as faceapi from "@vladmandic/face-api";
@@ -26,6 +28,8 @@ function StudentAttendance() {
     const [gpsAccuracy, setGpsAccuracy] = useState(null);
     const [locationStatus, setLocationStatus] = useState("");
     const [locationReason, setLocationReason] = useState("");
+    // Which phone-settings popup to show: location_denied | location_off | precise_off | null
+    const [settingsHelp, setSettingsHelp] = useState(null);
 
     const [faceImage, setFaceImage] = useState(null);
     const [isModelsLoaded, setIsModelsLoaded] = useState(false);
@@ -189,11 +193,27 @@ setSection(response.data.section || "A");
 
     };
 
-    const verifyLocation = (isAuto = false) => {
+    const verifyLocation = async (isAuto = false) => {
         if (!navigator.geolocation) {
             toast.error("Geolocation is not supported.");
             setLocationStatus("Geolocation is not supported.");
             return;
+        }
+
+        setSettingsHelp(null);
+
+        // If location was already blocked for this site, show the help popup right away.
+        try {
+            if (navigator.permissions?.query) {
+                const perm = await navigator.permissions.query({ name: "geolocation" });
+                if (perm.state === "denied") {
+                    setLocationStatus("Location access is blocked");
+                    setSettingsHelp("location_denied");
+                    return;
+                }
+            }
+        } catch {
+            // Some browsers (older Safari) don't support this check; continue normally.
         }
 
         setLocationStatus("Acquiring accurate location...");
@@ -203,6 +223,14 @@ setSection(response.data.section || "A");
         const maxWaitTime = 15000; // 15 seconds to get the best lock
         
         const processPosition = async (position) => {
+            // A reading this rough means the phone is only sharing an approximate location.
+            if (position.coords.accuracy > APPROXIMATE_LOCATION_METERS) {
+                setGpsAccuracy(Math.round(position.coords.accuracy));
+                setLocationStatus("Precise location is turned off");
+                setSettingsHelp("precise_off");
+                return;
+            }
+
             setLocationStatus("Verifying location with server...");
             try {
                 const response = await API.post(
@@ -242,7 +270,7 @@ setSection(response.data.section || "A");
                 processPosition(bestPosition);
             } else {
                 setLocationStatus("Failed to acquire location");
-                toast.error("Could not determine your location. Please ensure GPS is on.");
+                setSettingsHelp("location_off");
             }
         }, maxWaitTime);
 
@@ -260,12 +288,15 @@ setSection(response.data.section || "A");
                 }
             },
             (error) => {
-                if (!bestPosition) {
-                    navigator.geolocation.clearWatch(watchId);
-                    clearTimeout(timeoutId);
-                    setLocationStatus("Failed to acquire location");
-                    toast.error("Unable to fetch location: " + error.message);
-                }
+                // TIMEOUT: keep waiting; our own 15s timer decides what to do.
+                if (bestPosition || error.code === error.TIMEOUT) return;
+
+                navigator.geolocation.clearWatch(watchId);
+                clearTimeout(timeoutId);
+                setLocationStatus("Failed to acquire location");
+                setSettingsHelp(
+                    error.code === error.PERMISSION_DENIED ? "location_denied" : "location_off"
+                );
             },
             {
                 enableHighAccuracy: true,
@@ -458,7 +489,14 @@ if (attendanceDone) {
     return (
 
         <div className="min-h-screen bg-slate-50 flex justify-center items-center py-6 md:py-10 px-4 relative">
-            
+            {settingsHelp && (
+                <SettingsHelpModal
+                    type={settingsHelp}
+                    onRetry={() => verifyLocation(false)}
+                    onClose={() => setSettingsHelp(null)}
+                />
+            )}
+
             <div className="bg-white shadow-[0_8px_30px_rgb(0,0,0,0.12)] rounded-3xl p-6 md:p-10 w-full max-w-2xl relative z-10">
 
                 <div className="flex items-center gap-3 mb-2">
