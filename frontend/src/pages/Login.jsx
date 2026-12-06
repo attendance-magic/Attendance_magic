@@ -188,11 +188,12 @@ function Login() {
             </div>
 
             {/* Global Logo - Moved slightly higher and hidden entirely on mobile */}
-            <img
-                src="https://res.cloudinary.com/qpzoydhi/image/upload/v1786119954/IMG_2908_myf0nj.png"
-                alt="SPARCX Logo"
-                className="absolute top-[28px] left-[48px] w-[160px] z-50 object-contain drop-shadow-[0_4px_15px_rgba(0,0,0,0.4)] hidden md:block"
-            />
+            <div
+                aria-label="Apex"
+                className="absolute top-[34px] left-[48px] z-50 text-[34px] leading-none font-extrabold tracking-tight text-white drop-shadow-[0_4px_15px_rgba(0,0,0,0.4)] hidden md:block select-none"
+            >
+                Ape<span className="text-[#ff5a00]">x</span>
+            </div>
 
             {/* Right-aligned Glassmorphism Login Card (Perfectly centered on mobile) */}
             <div className="relative md:absolute md:right-[6%] lg:right-[8%] md:top-1/2 w-full px-5 sm:px-8 md:px-0 max-w-[480px] z-20 animate-slide-right mx-auto md:mx-0">
